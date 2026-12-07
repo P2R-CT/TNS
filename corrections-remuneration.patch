@@ -1,0 +1,156 @@
+diff --git a/js/engine/compute.js b/js/engine/compute.js
+index 74c698a..6926030 100644
+--- a/js/engine/compute.js
++++ b/js/engine/compute.js
+@@ -143,10 +143,12 @@ const brutOf = (b, isG) => isG ? b.remVersee + b.remCC + b.aen + b.divid + b.aut
+    Classement repris de la notice de traitement des revenus de remplacement (logiciel COT'TNS) :
+      fisc   : revenu de remplacement fiscalisé (CPAM) — imposable ; montant transmis par la CPAM à l'Urssaf.
+               Soustrait de la base CSG-CRDS à taux plein, réintégré (après abattement) dans la base sociale.
+-     reduit : dont revenu de remplacement NON précompté de la CSG-CRDS : CSG-CRDS au taux réduit à la régularisation.
++     reduit : dont revenu de remplacement NON précompté de la CSG-CRDS : CSG-CRDS au taux des revenus de remplacement
++              ajoutée par l'outil (recouvrement par l'Urssaf non confirmé par les textes : signalé par une alerte).
+      prive  : revenu de remplacement organisme privé (prévoyance Madelin), CSG-CRDS précomptée, non transmis à l'Urssaf :
+               déduit de la base CSG-CRDS, réintégré dans la base sociale, déclaré en DSCZ/DSDZ (notice 2042-DRI § 6.5).
+-     ald    : IJ affection longue durée — soustraites du revenu fiscal et de la base sociale ; CSG au taux réduit à la régularisation.
++     ald    : IJ affection longue durée — soustraites du revenu fiscal, de la base CSG-CRDS et de la base sociale (art. L131-6 I) ;
++              CSG-CRDS déjà précomptée par la CPAM : aucune CSG recalculée à la régularisation.
+    Taux des revenus de remplacement : CSG déductible 3,80 %, CSG non déductible 2,40 %, CRDS 0,50 %
+    (réponse experte ameli du 05/03/2024). Surchargeables par p.ijss = { csgD, csgND, crds }. */
+ const IJSS_TX = { csgD: 0.038, csgND: 0.024, crds: 0.005 };
+@@ -321,16 +323,22 @@ function computeRaw(d, e) {
+   b.baseCSG = Math.max(b.brut - b.abatt, 0);
+   b.chqSeuil = rnd(b.smicMens * p.chqvac.pctSmicMens);
+   b.chqExo = b.chqVac - Math.max(0, b.chqVac - b.chqSeuil);
+-  b.dedAbond = r2(kA * b.abond);
++  /* Intéressement, participation, abondements (art. L3312-4, L3324-5, L3332-27 C. trav.) : déduits de la base
++     des cotisations pour leur montant total, après l'abattement de 26 % (art. L131-6 I CSS ; guide Urssaf de la
++     déclaration des revenus 2025 : « déduits … après abattement de 26 % effectué par l'Urssaf »). */
++  b.dedAbond = r2(b.abond);
++  /* Revenus de remplacement (hors ALD) : ajoutés à la base des cotisations après abattement de 26 % (Urssaf) */
+   b.reintFisc = r2(kA * ij.fisc); b.reintPrive = r2(kA * ij.prive);
+   b.R = Math.max(0, b.baseCSG - b.chqExo - b.dedAbond + b.reintFisc + b.reintPrive);
+-  /* CSG-CRDS au taux réduit des revenus de remplacement (non précomptés et ALD), après abattement */
+-  b.baseCSGred = r2(kA * (ij.reduit + ij.ald));
++  /* CSG-CRDS au taux des revenus de remplacement sur les seuls revenus déclarés « non précomptés » (après abattement).
++     Les IJ ALD sont précomptées de la CSG-CRDS par la CPAM (6,7 %) et exclues de l'assiette (art. L131-6 I) :
++     aucune CSG n'est recalculée à la régularisation. */
++  b.baseCSGred = r2(kA * ij.reduit);
+   b.csgRed = rnd(b.baseCSGred * ij.tx.tot); b.csgRedD = rnd(b.baseCSGred * ij.tx.csgD);
+   if (ij.tot) {
+     if (ij.legacy) W.push({ t: 'warn', m: 'IJ reprises de l\'ancienne saisie (version antérieure de l\'outil) : vérifiez leur classement dans le nouveau tableau « Dont revenus de remplacement / IJ » et qu\'elles sont bien comprises dans la rémunération / le résultat saisi.' });
+     if (ij.reduitSaisi > ij.fisc + 0.005) W.push({ t: 'warn', m: 'Revenu de remplacement « avec CSG à taux réduit » supérieur au revenu de remplacement fiscalisé : limité à ce dernier (il en est une composante).' });
+-    if (b.csgRed) W.push({ t: 'info', m: `CSG-CRDS au taux réduit (${pc(ij.tx.tot)}) sur revenus de remplacement non précomptés / ALD : ${fmt(b.csgRed)} € (base ${fmt(b.baseCSGred)} après abattement) ajoutés à la ligne CSG / CRDS.` });
++    if (b.csgRed) W.push({ t: 'warn', m: `CSG-CRDS au taux des revenus de remplacement (${pc(ij.tx.tot)}) sur revenus de remplacement déclarés non précomptés : ${fmt(b.csgRed)} € (base ${fmt(b.baseCSGred)} après abattement) ajoutés à la ligne CSG / CRDS. Recouvrement par l'Urssaf non confirmé par les textes (art. L136-3 CSS) : vérifiez l'appel de régularisation.` });
+     if (umode === 'msa') W.push({ t: 'warn', m: 'Revenus de remplacement en MSA : traitement non vérifié pour le régime agricole.' });
+     if ((isAv || hasCaisse) && (ij.fisc || ij.prive)) W.push({ t: 'warn', m: `Revenus de remplacement réintégrés dans la base sociale (R) : leur prise en compte dans l'assiette ${A.caisse || 'de la caisse de retraite'} n'est pas confirmée par la notice 2042-DRI — à vérifier.` });
+   }
+@@ -340,6 +348,7 @@ function computeRaw(d, e) {
+     if (b.abondPEE && !b.peeUnilat && b.abondPEE > b.plafPEE + 0.005) W.push({ t: 'warn', m: `Abondement PEE / PEI (${fmt(b.abondPEE)}) supérieur au plafond : MIN(8 % PASS = ${fmt0(0.08 * P)} ; 3 × versement du bénéficiaire = ${fmt(3 * b.versPEE)}) = ${fmt(b.plafPEE)}.` });
+     if (b.abondPER && b.abondPER > b.plafPER + 0.005) W.push({ t: 'warn', m: `Abondement PERCO / PERECO (${fmt(b.abondPER)}) supérieur au plafond : MIN(16 % PASS = ${fmt0(0.16 * P)} ; 3 × versement du bénéficiaire = ${fmt(3 * b.versPER)}) = ${fmt(b.plafPER)}.` });
+     if (b.abondLegacy) W.push({ t: 'info', m: 'Ancienne saisie globale « Abondements / intéressement » reprise en abondement PEE / PEI : ventilez-la si besoin.' });
++    if (b.chqVac > b.smicMens + 0.005) W.push({ t: 'warn', m: `Chèques vacances (${fmt(b.chqVac)}) supérieurs à un SMIC brut mensuel (${fmt(b.smicMens)}) : la rubrique DSCN/DSDN est limitée à ce montant (guide Urssaf de la déclaration des revenus) ; traitement social de l'excédent à vérifier.` });
+     if (b.madLegacy) W.push({ t: 'info', m: `Ancienne saisie Madelin / PER reprise (retraite classée en ${e.perType === 'madelin' ? 'Madelin' : 'PER'} selon l'onglet Madelin) : vérifiez la ventilation Madelin / PER.` });
+   }
+ 
+@@ -497,19 +506,25 @@ function computeRaw(d, e) {
+   const c1AJ = dc === 1 ? '1AJ' : '1BJ';
+   if (isG) {
+     d42.rows.push({ zone: 'Fiscal – 2042', code: dc === 1 ? '1GB' : '1HB', lib: 'Rémunérations des gérants et associés (art. 62 CGI) – montant net imposable', v: fi.imposable, det: 'Rémunération + CC + AEN (IJ comprises) + CSG/CRDS non déductible + excédent Madelin non déductible' + (b.ij.prelD ? ' − CSG déductible précomptée sur IJ' : '') + (fi.cv ? ' + chèques vacances > 1 SMIC mensuel' : '') + (b.ij.ald ? ' − IJ ALD exonérées' : '') + ' (onglet Rémunération, « Calcul du revenu fiscal »)' });
+-    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEC' : 'DSED', lib: 'Société à l\'IS : rémunérations brutes (y compris charges sociales prises en charge)', v: b.remTot + b.autres + b.cotisEnt + b.madTot - b.ij.tot, det: 'Rémunération + CC + AEN + autres + cotisations obligatoires + CSG/CRDS + Madelin' + (b.ij.tot ? ' − revenus de remplacement (IJ CPAM, IJ Madelin, ALD : à ne pas déclarer en DSEC/DSED, notice 2042-DRI § 6.3)' : '') });
++    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEC' : 'DSED', lib: 'Société à l\'IS : rémunérations brutes (y compris charges sociales prises en charge)', v: b.remTot + b.autres + b.cotisEnt + b.madTot + b.abond - b.ij.tot, det: 'Rémunération + CC + AEN + autres + cotisations obligatoires + CSG/CRDS + Madelin + intéressement, participation et abondements (à ne pas déduire, brochure IR 2026 p. 193 ; également déclarés en DSEM/DSEN)' + (b.ij.tot ? ' − revenus de remplacement (IJ CPAM, IJ Madelin, ALD : à ne pas déclarer en DSEC/DSED, notice 2042-DRI § 6.3)' : '') });
+     if (b.fraisReels) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSSC' : 'DSSD', lib: 'Société à l\'IS : frais professionnels réels', v: b.fraisReels, det: b.fraisParts ? `dont frais d'acquisition de parts sociales : ${fmt(b.fraisParts)}` : undefined });
+     d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEM' : 'DSEN', lib: 'Intéressement, participation, abondements (PEE, PER…)', v: b.abond, det: `PEE/PEI ${fmt(b.abondPEE)} + PERCO/PERECO ${fmt(b.abondPER)} + intéressement ${fmt(b.interess)}` });
+     d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSAA' : 'DSAB', lib: 'Dividendes et intérêts de CCA > 10 % (capital social, primes d\'émission, CCA)', v: b.divid });
+-    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCN' : 'DSDN', lib: 'Chèques vacances (montant total, sans abattement)', v: b.chqVac });
++    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCN' : 'DSDN', lib: 'Chèques vacances (montant total, sans abattement, dans la limite d\'un SMIC brut mensuel)', v: Math.min(b.chqVac, b.smicMens), det: b.chqVac > b.smicMens + 0.005 ? `Montant saisi ${fmt(b.chqVac)} limité à un SMIC brut mensuel (${fmt(b.smicMens)})` : undefined });
+   } else {
+     const rg = REGIMES[e.regime] || 'BIC/BNC';
+     const ir = e.statut === 'gerant_ir';
+     d42.rows.push({ zone: e.regime === 'ba' ? 'Fiscal – 2042-C-PRO (BA)' : 'Fiscal – 2042-C-PRO', code: '—', lib: `Résultat fiscal ${rg}${ir ? ' (quote-part du gérant associé)' : ''} (case selon régime) – réintégration Madelin excédentaire à vérifier`, v: b.resultat + m.reint - b.ij.ald, det: 'Résultat fiscal saisi + excédent Madelin non déductible (si déduit à tort)' + (b.ij.ald ? ' − IJ ALD exonérées comprises dans le résultat (déduction extra-comptable)' : '') });
+     const lib = ir ? 'Gérant majoritaire de société à l\'IR : revenu brut social' : 'Entreprise individuelle à l\'IR : revenu brut social';
+     const detIJ = b.ij.tot ? 'Revenu brut social hors revenus de remplacement compris dans le résultat (assiette « super brute ») — traitement déclaratif à vérifier' : undefined;
+-    if (b.brut >= 0) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSDE' : 'DSDF', lib: lib + ' positif' + (ir ? ' (case à vérifier)' : ''), v: b.brut, det: detIJ });
+-    else d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSDG' : 'DSDH', lib: lib + ' négatif' + (ir ? ' (case à vérifier)' : ''), v: -b.brut, det: detIJ });
++    /* Gérant / associé de société à l'IR : rubriques DSDI/DSDJ (positif) ou DSDK/DSDL (négatif), via le formulaire de
++       personnalisation en ligne (brochure IR 2026 p. 191-192). Entreprise individuelle : DSDE/DSDF ou DSDG/DSDH (p. 190). */
++    const detIR = 'Saisie via le formulaire en ligne : revenu brut social de la société × % de parts + rémunérations et avantages personnels de l\'associé (liasse 2033-B 316/247, 2058-A WB/WD/SU, 2035-B CC) + intéressement / plus-value 151 septies A déduits dans la liasse';
++    const det = [ir ? detIR : null, detIJ].filter(Boolean).join(' — ') || undefined;
++    const cPos = ir ? (dc === 1 ? 'DSDI' : 'DSDJ') : (dc === 1 ? 'DSDE' : 'DSDF');
++    const cNeg = ir ? (dc === 1 ? 'DSDK' : 'DSDL') : (dc === 1 ? 'DSDG' : 'DSDH');
++    if (b.brut >= 0) d42.rows.push({ zone: 'Volet social', code: cPos, lib: lib + ' positif', v: b.brut, det });
++    else d42.rows.push({ zone: 'Volet social', code: cNeg, lib: lib + ' négatif', v: -b.brut, det });
+   }
+   if (b.ij.prive) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCZ' : 'DSDZ', lib: 'Revenus de remplacement : IJ versées dans le cadre d\'un contrat Madelin (hors ALD), montant brut', v: b.ij.prive, det: 'Notice 2042-DRI § 6.5 : ajoutés à la base de calcul des cotisations sociales' });
+   /* IJ CPAM comprises dans le revenu professionnel : pré-remplissage 1AJ/1BJ à retirer */
+diff --git a/js/tabs/d2042.js b/js/tabs/d2042.js
+index ca40b0c..ef6d5e7 100644
+--- a/js/tabs/d2042.js
++++ b/js/tabs/d2042.js
+@@ -21,6 +21,13 @@ function tab2042(d, e, r) {
+     <div class="formula">[Barème ${r.pYear}] Case ${esc(r.d42.rows.find(x => x.per).code)} = MAX( 0 ; (versé − excédent réintégré) − ${pc(r.p.madelin.ret.taux2, 0)} × MAX( 0 ; MIN(base Madelin ${fmt0(r.m.base)} ; ${r.p.madelin.ret.plafMult} × PASS) − PASS ${fmt0(P)} ) )</div>
+     <div class="alert warn">Épargne retraite : selon l'art. 163 quatervicies du CGI, le plafond « épargne retraite » est diminué des cotisations déduites du revenu professionnel (art. 154 bis), sauf la fraction correspondant aux 15 % du revenu compris entre 1 et 8 PASS, qui n'est donc pas déclarée. Versements sur un PER individuel déduits du revenu professionnel : cases 6OS (déclarant 1) / 6OT (déclarant 2) ; anciens contrats Madelin et abondement de l'employeur sur un PER d'entreprise / PERCO : cases 6QS / 6QT. Ces versements, déjà déduits du revenu professionnel, ne doivent pas figurer aussi en case 6NS / 6NT (déduction du revenu global) : corrigez la case si elle est préremplie. Cases et règles à vérifier chaque année avec la notice 2042 et l'attestation fiscale de l'assureur.</div>
+     <div class="alert warn">Codes du volet social issus de la note Angak (04/2026) relative aux revenus 2025 ; la case 1GB/1HB et sa composition reposent sur le BOI-RSA-GER-20 (déduction des cotisations obligatoires, de la CSG déductible et des cotisations Madelin dans les limites). Vérifiez chaque année avec la notice officielle 2042 / 2042-C-PRO du millésime, les codes pouvant changer. La déduction forfaitaire de 10 % ou les frais réels ne sont pas traités ici.</div>
+-    ${r.b.isG ? `<p class="note">Contrôle : DSEC/DSED + DSEM + DSAA + DSCN = ${fmt(sum(r.d42.rows.filter(x => x.zone === 'Volet social').map(x => x.v)))} ; revenu brut social calculé = ${fmt(bI.brut)}.</p>` : ''}
++    ${r.b.isG ? (() => {
++      /* Base CSG-CRDS avant abattement reconstituée par l'Urssaf : DSEC − DSSC + DSAA + DSCN (brochure IR 2026 p. 185-187, 193) */
++      const vs = c => r.d42.rows.filter(x => x.zone === 'Volet social' && x.code.slice(0, 4) === c).reduce((a, x) => a + x.v, 0);
++      const dc = r.d42.dc, k = (a, b2) => dc === 1 ? a : b2;
++      const rec = vs(k('DSEC', 'DSED')) - vs(k('DSSC', 'DSSD')) + vs(k('DSAA', 'DSAB')) + vs(k('DSCN', 'DSDN'));
++      const ok = Math.abs(rec - bI.brut) < 0.5;
++      return `<p class="note${ok ? '' : ' negv'}">Contrôle : ${k('DSEC', 'DSED')} − ${k('DSSC', 'DSSD')} + ${k('DSAA', 'DSAB')} + ${k('DSCN', 'DSDN')} = ${fmt(rec)} ; revenu brut social calculé = ${fmt(bI.brut)}${ok ? '' : ` (écart ${fmt(rec - bI.brut)} : chèques vacances au-delà d'un SMIC mensuel ou saisies à vérifier)`}.</p>`;
++    })() : ''}
+   </div>`;
+ }
+diff --git a/js/tabs/millesime.js b/js/tabs/millesime.js
+index 09c01b5..5dc4be5 100644
+--- a/js/tabs/millesime.js
++++ b/js/tabs/millesime.js
+@@ -70,7 +70,7 @@ function formulas(p, y) {
+   const P = p.pass, mb = p.maladie.bornes, mt = p.maladie.taux;
+   const L = [];
+   L.push(['Année incomplète', 'Début ou cessation en cours d\'année (dates de l\'onglet Dossier) : PASS proratisé au jour = PASS × jours d\'activité dans l\'année / jours de l\'année, appliqué aux seuils du taux maladie, aux bornes IJ, aux seuils AF, aux plafonds retraite de base, RCI tranche 1 et invalidité-décès (et à son assiette minimale). Non proratisés : minimum retraite de base, RCI tranche 2, CFP, bornes de l\'abattement, caisses libérales, CNBF, MSA. Source : règles du simulateur Urssaf mon-entreprise (modele-social) ; D131-1 CSS (version 2017 : plafond réduit au prorata de la durée d\'affiliation).']);
+-  L.push(['Assiette', `Abattement = MIN( MAX( ${pc(p.abatt.taux, 0)} × brut ; ${pc(p.abatt.minPct)} × PASS ) ; ${pc(p.abatt.maxPct, 0)} × PASS ) ; brut (assiette super brute) = éléments saisis − revenus de remplacement (fiscalisé CPAM, organisme privé, ALD) ; base CSG = brut − abattement ; R = base CSG − chèques vacances ≤ ${pc(p.chqvac.pctSmicMens, 0)} SMIC mensuel − ${fmt(1 - p.abatt.taux, 2)} × (abondements + intéressement) + ${fmt(1 - p.abatt.taux, 2)} × (revenu de remplacement fiscalisé + IJ organisme privé) ; CSG-CRDS au taux réduit des revenus de remplacement sur ${fmt(1 - p.abatt.taux, 2)} × (revenus non précomptés + ALD)`]);
++  L.push(['Assiette', `Abattement = MIN( MAX( ${pc(p.abatt.taux, 0)} × brut ; ${pc(p.abatt.minPct)} × PASS ) ; ${pc(p.abatt.maxPct, 0)} × PASS ) ; brut (assiette super brute) = éléments saisis − revenus de remplacement (fiscalisé CPAM, organisme privé, ALD) ; base CSG = brut − abattement ; R = base CSG − chèques vacances ≤ ${pc(p.chqvac.pctSmicMens, 0)} SMIC mensuel − (intéressement + participation + abondements, montant total) + ${fmt(1 - p.abatt.taux, 2)} × (revenu de remplacement fiscalisé + IJ organisme privé) ; IJ ALD hors bases (CSG-CRDS précomptée) ; CSG-CRDS au taux des revenus de remplacement sur ${fmt(1 - p.abatt.taux, 2)} × revenus déclarés non précomptés (à vérifier)`]);
+   L.push(['Arrondi des taux', `Taux progressifs (maladie-maternité, AMEXA, allocations familiales) arrondis à ${Math.max(0, arrT(p) - 2)} décimale(s) en % avant application (ex. 6,163 % → 6,16 %)`]);
+   L.push(['Maladie-maternité', mb.map((b, i) => i === 0 ? `R < ${b} PASS : ${mt[0]} %` : `${mb[i - 1]}–${b} PASS : ${mt[i - 1]} % → ${mt[i]} % (linéaire)`).join(' ; ') + ` ; au-delà de ${mb[mb.length - 1]} PASS : ${mt[mt.length - 1]} % × ${mb[mb.length - 1]} PASS + ${p.maladie.tauxSup} % × fraction excédentaire`]);
+   L.push(['Indemnités journalières', `${pc(p.ij.taux)} × MIN( MAX(R ; ${p.ij.minPct} PASS) ; ${p.ij.maxPct} PASS ) — avocat : ${pc(p.cnbf.ij_taux)} × MIN(R ; ${p.cnbf.ij_plafPass} PASS)`]);
+diff --git a/js/tabs/revenus.js b/js/tabs/revenus.js
+index 49b0286..329e9a7 100644
+--- a/js/tabs/revenus.js
++++ b/js/tabs/revenus.js
+@@ -4,10 +4,10 @@
+ /* ---------- Revenus ---------- */
+ /* Notice de traitement des revenus de remplacement (reprise de la notice COT'TNS) */
+ const IJ_NOTICE = [
+-  ['Revenu imposable et non précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM) <b>et</b> revenu de remplacement avec CSG à taux réduit', 'Soustrait de la base CSG-CRDS à taux plein ; CSG-CRDS au taux réduit des revenus de remplacement à la régularisation.'],
++  ['Revenu imposable et non précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM) <b>et</b> revenu de remplacement avec CSG à taux réduit', 'Soustrait de la base CSG-CRDS à taux plein ; CSG-CRDS au taux des revenus de remplacement ajoutée par l\'outil (recouvrement par l\'Urssaf non confirmé par les textes : à vérifier sur l\'appel).'],
+   ['Revenu imposable et précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM)', 'Soustrait de la base CSG-CRDS à taux plein au moment de la régularisation ; réintégré (après abattement) dans la base sociale.'],
+   ['Revenu imposable et précompté de la CSG/CRDS et non transmis à l\'Urssaf (contrat de prévoyance Madelin)', 'Revenu de remplacement organisme privé (avec CSG/CRDS précomptée)', 'Déduit de la base CSG-CRDS pour ne pas payer deux fois la CSG-CRDS au niveau déclaratif ; réintégré dans la base sociale ; déclaré en DSCZ/DSDZ.'],
+-  ['Revenu non imposable et non précompté de la CSG/CRDS', 'IJ ALD', 'Soustrait du revenu fiscal et de la base sociale ; assujetti au taux réduit de CSG à la régularisation.']
++  ['Revenu non imposable, précompté de la CSG/CRDS par la CPAM (6,7 %)', 'IJ ALD', 'Soustrait du revenu fiscal, de la base CSG-CRDS et de la base sociale (art. L131-6 I CSS) ; aucune CSG-CRDS recalculée à la régularisation.']
+ ];
+ function ijNoticeHtml() {
+   return `<details class="ijNotice"><summary>ⓘ Notice : traitement des revenus de remplacement</summary>
+@@ -125,11 +125,11 @@ function basesRows(b, p) {
+   add(`Abattement ${pc(p.abatt.taux, 0)} (min. ${fmt0(b.abattMin)} ; max. ${fmt0(b.abattMax)})`, -b.abatt);
+   add('BASE CSG / CRDS (taux plein)', b.baseCSG, { cls: 'tot' });
+   add(`Déduction des chèques vacances dans la limite de ${pc(p.chqvac.pctSmicMens, 0)} du SMIC mensuel`, -b.chqExo);
+-  add('Déduction abondements et intéressement*', -b.dedAbond);
++  add('Déduction intéressement, participation et abondements (montant total, après abattement)', -b.dedAbond);
+   add('Réintégration revenu de remplacement fiscalisé*', b.reintFisc);
+   add('Réintégration IJ organisme privé*', b.reintPrive);
+   add('BASE SOCIALE (R)', b.R, { cls: 'tot' });
+-  if (b.baseCSGred) add(`Base CSG-CRDS au taux réduit (${pc(ij.tx.tot)}) : revenus non précomptés + ALD*`, b.baseCSGred, { cls: 'sub' });
++  if (b.baseCSGred) add(`Base CSG-CRDS au taux des revenus de remplacement (${pc(ij.tx.tot)}) : revenus déclarés non précomptés* — à vérifier`, b.baseCSGred, { cls: 'sub' });
+   return L;
+ }
+ function basesCard(e, r) {
+@@ -140,7 +140,7 @@ function basesCard(e, r) {
+   }).join('');
+   return `<div class="card"><h2>Calcul des bases ${e.annee} ${milBadge(r.pYear)}</h2>
+     <div class="scroll"><table><tr><th>Désignation</th><th class="n">Base CSG/CRDS – sociale</th><th>Commentaire</th></tr>${rows}</table></div>
+-    <p class="note">* Montants après abattement de ${pc(p.abatt.taux, 0)} (× ${fmt(1 - p.abatt.taux, 2)}). Base sociale / PASS ${r.pYear} : ${fmt(b.R / P * 100, 1)} %. Notice 2042-DRI : cotisations = revenu brut social − intéressement / participation + revenus de remplacement ; CSG-CRDS = revenu brut social (revenus de remplacement exclus, déjà précomptés).</p>
++    <p class="note">* Montants après abattement de ${pc(p.abatt.taux, 0)} (× ${fmt(1 - p.abatt.taux, 2)}). Base sociale / PASS ${r.pYear} : ${fmt(b.R / P * 100, 1)} %. Base CSG-CRDS = revenu brut social − abattement (art. L136-3 III CSS, abattement unique borné). Base des cotisations = base CSG-CRDS − intéressement, participation et abondements pour leur montant total (art. L131-6 I ; guide Urssaf : déduits « après abattement ») − chèques vacances exonérés + revenus de remplacement hors ALD abattus de 26 % (Urssaf). Revenus de remplacement exclus de la base CSG-CRDS (déjà précomptés).</p>
+   </div>`;
+ }
+ /* Calcul du revenu fiscal (1GB) et des cotisations — gérant art. 62 */
