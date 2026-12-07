@@ -143,10 +143,12 @@ const brutOf = (b, isG) => isG ? b.remVersee + b.remCC + b.aen + b.divid + b.aut
    Classement repris de la notice de traitement des revenus de remplacement (logiciel COT'TNS) :
      fisc   : revenu de remplacement fiscalisé (CPAM) — imposable ; montant transmis par la CPAM à l'Urssaf.
               Soustrait de la base CSG-CRDS à taux plein, réintégré (après abattement) dans la base sociale.
-     reduit : dont revenu de remplacement NON précompté de la CSG-CRDS : CSG-CRDS au taux réduit à la régularisation.
+     reduit : dont revenu de remplacement NON précompté de la CSG-CRDS : CSG-CRDS au taux des revenus de remplacement
+              ajoutée par l'outil (recouvrement par l'Urssaf non confirmé par les textes : signalé par une alerte).
      prive  : revenu de remplacement organisme privé (prévoyance Madelin), CSG-CRDS précomptée, non transmis à l'Urssaf :
               déduit de la base CSG-CRDS, réintégré dans la base sociale, déclaré en DSCZ/DSDZ (notice 2042-DRI § 6.5).
-     ald    : IJ affection longue durée — soustraites du revenu fiscal et de la base sociale ; CSG au taux réduit à la régularisation.
+     ald    : IJ affection longue durée — soustraites du revenu fiscal, de la base CSG-CRDS et de la base sociale (art. L131-6 I) ;
+              CSG-CRDS déjà précomptée par la CPAM : aucune CSG recalculée à la régularisation.
    Taux des revenus de remplacement : CSG déductible 3,80 %, CSG non déductible 2,40 %, CRDS 0,50 %
    (réponse experte ameli du 05/03/2024). Surchargeables par p.ijss = { csgD, csgND, crds }. */
 const IJSS_TX = { csgD: 0.038, csgND: 0.024, crds: 0.005 };
@@ -168,6 +170,48 @@ function ijssOf(e, p) {
   return o;
 }
 
+/* ------------------------------------------------------------------ */
+/* Relevé d'honoraires (SNIR) — praticiens et auxiliaires médicaux     */
+/* conventionnés (PAMC) : rubriques « Recettes et données Assurance    */
+/* maladie » du volet social (brochure IR 2026, p. 203-204).           */
+/* Uniquement pour les activités PAMC (actDef(act).pamc).              */
+/* ------------------------------------------------------------------ */
+const SNIR_OPTAM = ['carmf'];          // OPTAM : médecins uniquement (DSAX/DSBX)
+const SNIR_DENT = ['carcdsf_cd'];      // taux dentiste : chirurgiens-dentistes uniquement (DSAZ/DSBZ)
+function snirOf(e, act) {
+  if (!actDef(act).pamc) return null;
+  const s = ((e && e.caisse) || {}).snir || {};
+  const num = k => filledV(s[k]) ? n(s[k]) : null;
+  const o = { remplacant: !!s.remplacant, optamOk: SNIR_OPTAM.includes(act), dentOk: SNIR_DENT.includes(act) };
+  o.optam = o.optamOk && !!s.optam;
+  o.recTot = num('recTot');                                  // DSCS/DSDS : recettes brutes totales
+  o.recConv = num('recConv');                                // DSAV/DSBV : honoraires conventionnés (SNIR)
+  o.depass = o.remplacant ? 0 : num('depass');               // DSAW/DSBW : dépassements (0 pour un remplaçant)
+  o.struct = num('struct');                                  // DSAT/DSBT : recettes en structures de soins
+  o.optamHF = o.optam ? num('optamHF') : null;               // DSAX/DSBX : tarifs opposables hors forfaits (OPTAM)
+  o.tauxDent = o.dentOk ? (o.remplacant ? 0 : num('tauxDent')) : null;   // DSAZ/DSBZ : taux dentiste
+  /* DSAU/DSBU : ratio = recettes issues d'actes conventionnés / recettes totales, entre 0,00 et 1,00 (calcul simplifié admis) */
+  o.ratioCalc = o.recTot > 0 && o.recConv !== null ? Math.round(clampV(o.recConv / o.recTot, 0, 1) * 100) / 100 : null;
+  o.ratioSaisi = num('ratio');
+  o.ratio = o.ratioSaisi !== null ? clampV(o.ratioSaisi, 0, 1) : o.ratioCalc;
+  o.saisi = [o.recTot, s.recConv, s.depass, s.ratio, o.struct].some(v => filledV(v) && v !== null) || o.remplacant;
+  o.manque = [];
+  if (o.recTot === null) o.manque.push('DSCS/DSDS (recettes totales)');
+  if (o.recConv === null) o.manque.push('DSAV/DSBV (honoraires conventionnés)');
+  if (o.depass === null) o.manque.push('DSAW/DSBW (dépassements)');
+  if (o.ratio === null) o.manque.push('DSAU/DSBU (ratio conventionné)');
+  if (o.optam && o.optamHF === null) o.manque.push('DSAX/DSBX (honoraires OPTAM hors forfaits)');
+  if (o.dentOk && o.tauxDent === null) o.manque.push('DSAZ/DSBZ (taux dentiste)');
+  return o;
+}
+/* Part conventionnée retenue (%) : saisie, sinon ratio DSAU du relevé SNIR, sinon 100 % */
+function convPctOf(e, act) {
+  const co = (e && e.caisse) || {};
+  if (filledV(co.convPct)) return clampV(n(co.convPct), 0, 100);
+  const s = snirOf(e, act || (e && e.activite));
+  return s && s.ratio !== null ? Math.round(s.ratio * 10000) / 100 : 100;
+}
+
 function computeRaw(d, e) {
   let p, pYear, fallback;
   if (e.fige && e.fige.params) {
@@ -186,9 +230,20 @@ function computeRaw(d, e) {
   if (LS.urssaf.some(L => L.k === 'conj') && !(e.conjoint && e.conjoint.actif)) W.push({ t: 'warn', m: 'Montants saisis sur la ligne « Conjoint collaborateur » alors que l\'option n\'est pas cochée : ligne conservée.' });
   if (LS.urssaf.some(L => L.k === 'autre') && !(d.divers && d.divers.taxeConsulaire)) W.push({ t: 'warn', m: 'Montants saisis sur la ligne « Autres (CMA / CCI) » alors que la taxe consulaire n\'est pas cochée : ligne conservée.' });
   const dv = d.divers || {};
-  const co = e.caisse || defaultCaisseOpts();
+  const snir = snirOf(e, act), convEff = convPctOf(e, act);
+  const co = Object.assign({}, e.caisse || defaultCaisseOpts(), { convPct: convEff });   // part conventionnée effective
   const pro = prorataOf(d, N), proN1 = prorataOf(d, N - 1), acreOn = !!(e.acre && e.acre.actif);
-  const optA = { prorata: pro.k, noCFP: dv.cfp === false, noIJ: isPL ? dv.ijPL === false : dv.ijAC === false, zfu: !!dv.zfu, convPct: co.convPct, pamcPart: co.pamcPart, atexa: (e.msa || {}).atexa };
+  const optA = { prorata: pro.k, noCFP: dv.cfp === false, noIJ: isPL ? dv.ijPL === false : dv.ijAC === false, zfu: !!dv.zfu, convPct: convEff, pamcPart: co.pamcPart, atexa: (e.msa || {}).atexa };
+  if (snir) {
+    if (!snir.saisi) W.push({ t: 'info', m: `Praticien conventionné : relevé d'honoraires (SNIR) ${N} non saisi (onglet 2042) — rubriques « Recettes et données Assurance maladie » non produites. Sans ces données, l'Urssaf calcule les cotisations sans prise en charge par l'Assurance maladie.` });
+    else {
+      if (snir.manque.length) W.push({ t: 'warn', m: `Relevé SNIR ${N} incomplet : ${snir.manque.join(', ')}. Rubriques obligatoires (indiquer 0 si nul) ; à défaut, cotisations calculées sans prise en charge par l'Assurance maladie.` });
+      if (snir.recTot !== null && snir.recConv !== null && snir.recConv > snir.recTot + 0.005) W.push({ t: 'warn', m: `Relevé SNIR ${N} : honoraires conventionnés (${fmt(snir.recConv)}) supérieurs aux recettes totales (${fmt(snir.recTot)}).` });
+      if (snir.ratioSaisi !== null && (snir.ratioSaisi < 0 || snir.ratioSaisi > 1)) W.push({ t: 'warn', m: 'Ratio conventionné (DSAU/DSBU) : valeur attendue entre 0,00 et 1,00 (ramenée dans cet intervalle).' });
+      if (snir.ratioSaisi !== null && snir.ratioCalc !== null && Math.abs(snir.ratioSaisi - snir.ratioCalc) >= 0.01) W.push({ t: 'info', m: `Ratio conventionné saisi ${fmt(snir.ratioSaisi, 2)} ≠ ratio simplifié ${fmt(snir.ratioCalc, 2)} (honoraires conventionnés / recettes totales) : justifiez l'écart par vos éléments comptables.` });
+    }
+    if (filledV((e.caisse || {}).convPct) && snir.ratio !== null && Math.abs(n(e.caisse.convPct) - snir.ratio * 100) >= 1) W.push({ t: 'info', m: `Part conventionnée saisie (${fmt(n(e.caisse.convPct), 2)} %) différente du ratio SNIR (${fmt(snir.ratio * 100, 2)} %) : la saisie prévaut. Videz la case (onglet Appel URSSAF) pour reprendre le ratio.` });
+  }
   if (pro.hors) W.push({ t: 'warn', m: `Dates d'activité (onglet Dossier) hors de l'année ${N} : aucun prorata appliqué — vérifiez les dates.` });
   if (pro.partiel) {
     W.push({ t: 'info', m: `Année incomplète${pro.deb ? ' — début le ' + frDate(pro.deb) : ''}${pro.fin ? ' — cessation le ' + frDate(pro.fin) : ''} : ${pro.jours} jours / ${pro.joursAn} (prorata ${fmt(pro.k * 100, 2)} %). PASS proratisé = ${fmt0(p.pass * pro.k)} € pour les seuils et plafonds Urssaf (maladie, IJ, allocations familiales, retraite de base, RCI tranche 1, invalidité-décès). Non proratisés : cotisation minimale de retraite de base, RCI tranche 2, CFP, bornes de l'abattement de 26 %.` });
@@ -225,7 +280,7 @@ function computeRaw(d, e) {
   if (filledV(rv.assiette)) {
     if (pN1) {
       fillFrom(calcUrssaf(n(rv.assiette), filledV(rv.assietteCsg) ? n(rv.assietteCsg) : n(rv.assiette), act, pN1, Object.assign({}, optP, { prorata: proN1.k })), 'def'); pre.def = N - 1;
-      if (hasCaisse && !isAv) { const o1 = prevExo && prevExo.caisse ? prevExo.caisse : co; fillC(calcCaisse(act, pN1, { N: n(rv.assiette), 'N-1': n(RN2), 'N-2': n(RN3) }, o1), 'def'); }
+      if (hasCaisse && !isAv) { const o1 = prevExo && prevExo.caisse ? Object.assign({}, prevExo.caisse, { convPct: convPctOf(prevExo, act) }) : co; fillC(calcCaisse(act, pN1, { N: n(rv.assiette), 'N-1': n(RN2), 'N-2': n(RN3) }, o1), 'def'); }
     }
     else pre.msgs.push(`Définitif ${N - 1} non pré-rempli : millésime de paramètres ${N - 1} absent.`);
   }
@@ -321,16 +376,22 @@ function computeRaw(d, e) {
   b.baseCSG = Math.max(b.brut - b.abatt, 0);
   b.chqSeuil = rnd(b.smicMens * p.chqvac.pctSmicMens);
   b.chqExo = b.chqVac - Math.max(0, b.chqVac - b.chqSeuil);
-  b.dedAbond = r2(kA * b.abond);
+  /* Intéressement, participation, abondements (art. L3312-4, L3324-5, L3332-27 C. trav.) : déduits de la base
+     des cotisations pour leur montant total, après l'abattement de 26 % (art. L131-6 I CSS ; guide Urssaf de la
+     déclaration des revenus 2025 : « déduits … après abattement de 26 % effectué par l'Urssaf »). */
+  b.dedAbond = r2(b.abond);
+  /* Revenus de remplacement (hors ALD) : ajoutés à la base des cotisations après abattement de 26 % (Urssaf) */
   b.reintFisc = r2(kA * ij.fisc); b.reintPrive = r2(kA * ij.prive);
   b.R = Math.max(0, b.baseCSG - b.chqExo - b.dedAbond + b.reintFisc + b.reintPrive);
-  /* CSG-CRDS au taux réduit des revenus de remplacement (non précomptés et ALD), après abattement */
-  b.baseCSGred = r2(kA * (ij.reduit + ij.ald));
+  /* CSG-CRDS au taux des revenus de remplacement sur les seuls revenus déclarés « non précomptés » (après abattement).
+     Les IJ ALD sont précomptées de la CSG-CRDS par la CPAM (6,7 %) et exclues de l'assiette (art. L131-6 I) :
+     aucune CSG n'est recalculée à la régularisation. */
+  b.baseCSGred = r2(kA * ij.reduit);
   b.csgRed = rnd(b.baseCSGred * ij.tx.tot); b.csgRedD = rnd(b.baseCSGred * ij.tx.csgD);
   if (ij.tot) {
     if (ij.legacy) W.push({ t: 'warn', m: 'IJ reprises de l\'ancienne saisie (version antérieure de l\'outil) : vérifiez leur classement dans le nouveau tableau « Dont revenus de remplacement / IJ » et qu\'elles sont bien comprises dans la rémunération / le résultat saisi.' });
     if (ij.reduitSaisi > ij.fisc + 0.005) W.push({ t: 'warn', m: 'Revenu de remplacement « avec CSG à taux réduit » supérieur au revenu de remplacement fiscalisé : limité à ce dernier (il en est une composante).' });
-    if (b.csgRed) W.push({ t: 'info', m: `CSG-CRDS au taux réduit (${pc(ij.tx.tot)}) sur revenus de remplacement non précomptés / ALD : ${fmt(b.csgRed)} € (base ${fmt(b.baseCSGred)} après abattement) ajoutés à la ligne CSG / CRDS.` });
+    if (b.csgRed) W.push({ t: 'warn', m: `CSG-CRDS au taux des revenus de remplacement (${pc(ij.tx.tot)}) sur revenus de remplacement déclarés non précomptés : ${fmt(b.csgRed)} € (base ${fmt(b.baseCSGred)} après abattement) ajoutés à la ligne CSG / CRDS. Recouvrement par l'Urssaf non confirmé par les textes (art. L136-3 CSS) : vérifiez l'appel de régularisation.` });
     if (umode === 'msa') W.push({ t: 'warn', m: 'Revenus de remplacement en MSA : traitement non vérifié pour le régime agricole.' });
     if ((isAv || hasCaisse) && (ij.fisc || ij.prive)) W.push({ t: 'warn', m: `Revenus de remplacement réintégrés dans la base sociale (R) : leur prise en compte dans l'assiette ${A.caisse || 'de la caisse de retraite'} n'est pas confirmée par la notice 2042-DRI — à vérifier.` });
   }
@@ -340,6 +401,7 @@ function computeRaw(d, e) {
     if (b.abondPEE && !b.peeUnilat && b.abondPEE > b.plafPEE + 0.005) W.push({ t: 'warn', m: `Abondement PEE / PEI (${fmt(b.abondPEE)}) supérieur au plafond : MIN(8 % PASS = ${fmt0(0.08 * P)} ; 3 × versement du bénéficiaire = ${fmt(3 * b.versPEE)}) = ${fmt(b.plafPEE)}.` });
     if (b.abondPER && b.abondPER > b.plafPER + 0.005) W.push({ t: 'warn', m: `Abondement PERCO / PERECO (${fmt(b.abondPER)}) supérieur au plafond : MIN(16 % PASS = ${fmt0(0.16 * P)} ; 3 × versement du bénéficiaire = ${fmt(3 * b.versPER)}) = ${fmt(b.plafPER)}.` });
     if (b.abondLegacy) W.push({ t: 'info', m: 'Ancienne saisie globale « Abondements / intéressement » reprise en abondement PEE / PEI : ventilez-la si besoin.' });
+    if (b.chqVac > b.smicMens + 0.005) W.push({ t: 'warn', m: `Chèques vacances (${fmt(b.chqVac)}) supérieurs à un SMIC brut mensuel (${fmt(b.smicMens)}) : la rubrique DSCN/DSDN est limitée à ce montant (guide Urssaf de la déclaration des revenus) ; traitement social de l'excédent à vérifier.` });
     if (b.madLegacy) W.push({ t: 'info', m: `Ancienne saisie Madelin / PER reprise (retraite classée en ${e.perType === 'madelin' ? 'Madelin' : 'PER'} selon l'onglet Madelin) : vérifiez la ventilation Madelin / PER.` });
   }
 
@@ -497,21 +559,41 @@ function computeRaw(d, e) {
   const c1AJ = dc === 1 ? '1AJ' : '1BJ';
   if (isG) {
     d42.rows.push({ zone: 'Fiscal – 2042', code: dc === 1 ? '1GB' : '1HB', lib: 'Rémunérations des gérants et associés (art. 62 CGI) – montant net imposable', v: fi.imposable, det: 'Rémunération + CC + AEN (IJ comprises) + CSG/CRDS non déductible + excédent Madelin non déductible' + (b.ij.prelD ? ' − CSG déductible précomptée sur IJ' : '') + (fi.cv ? ' + chèques vacances > 1 SMIC mensuel' : '') + (b.ij.ald ? ' − IJ ALD exonérées' : '') + ' (onglet Rémunération, « Calcul du revenu fiscal »)' });
-    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEC' : 'DSED', lib: 'Société à l\'IS : rémunérations brutes (y compris charges sociales prises en charge)', v: b.remTot + b.autres + b.cotisEnt + b.madTot - b.ij.tot, det: 'Rémunération + CC + AEN + autres + cotisations obligatoires + CSG/CRDS + Madelin' + (b.ij.tot ? ' − revenus de remplacement (IJ CPAM, IJ Madelin, ALD : à ne pas déclarer en DSEC/DSED, notice 2042-DRI § 6.3)' : '') });
+    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEC' : 'DSED', lib: 'Société à l\'IS : rémunérations brutes (y compris charges sociales prises en charge)', v: b.remTot + b.autres + b.cotisEnt + b.madTot + b.abond - b.ij.tot, det: 'Rémunération + CC + AEN + autres + cotisations obligatoires + CSG/CRDS + Madelin + intéressement, participation et abondements (à ne pas déduire, brochure IR 2026 p. 193 ; également déclarés en DSEM/DSEN)' + (b.ij.tot ? ' − revenus de remplacement (IJ CPAM, IJ Madelin, ALD : à ne pas déclarer en DSEC/DSED, notice 2042-DRI § 6.3)' : '') });
     if (b.fraisReels) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSSC' : 'DSSD', lib: 'Société à l\'IS : frais professionnels réels', v: b.fraisReels, det: b.fraisParts ? `dont frais d'acquisition de parts sociales : ${fmt(b.fraisParts)}` : undefined });
     d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSEM' : 'DSEN', lib: 'Intéressement, participation, abondements (PEE, PER…)', v: b.abond, det: `PEE/PEI ${fmt(b.abondPEE)} + PERCO/PERECO ${fmt(b.abondPER)} + intéressement ${fmt(b.interess)}` });
     d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSAA' : 'DSAB', lib: 'Dividendes et intérêts de CCA > 10 % (capital social, primes d\'émission, CCA)', v: b.divid });
-    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCN' : 'DSDN', lib: 'Chèques vacances (montant total, sans abattement)', v: b.chqVac });
+    d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCN' : 'DSDN', lib: 'Chèques vacances (montant total, sans abattement, dans la limite d\'un SMIC brut mensuel)', v: Math.min(b.chqVac, b.smicMens), det: b.chqVac > b.smicMens + 0.005 ? `Montant saisi ${fmt(b.chqVac)} limité à un SMIC brut mensuel (${fmt(b.smicMens)})` : undefined });
   } else {
     const rg = REGIMES[e.regime] || 'BIC/BNC';
     const ir = e.statut === 'gerant_ir';
     d42.rows.push({ zone: e.regime === 'ba' ? 'Fiscal – 2042-C-PRO (BA)' : 'Fiscal – 2042-C-PRO', code: '—', lib: `Résultat fiscal ${rg}${ir ? ' (quote-part du gérant associé)' : ''} (case selon régime) – réintégration Madelin excédentaire à vérifier`, v: b.resultat + m.reint - b.ij.ald, det: 'Résultat fiscal saisi + excédent Madelin non déductible (si déduit à tort)' + (b.ij.ald ? ' − IJ ALD exonérées comprises dans le résultat (déduction extra-comptable)' : '') });
     const lib = ir ? 'Gérant majoritaire de société à l\'IR : revenu brut social' : 'Entreprise individuelle à l\'IR : revenu brut social';
     const detIJ = b.ij.tot ? 'Revenu brut social hors revenus de remplacement compris dans le résultat (assiette « super brute ») — traitement déclaratif à vérifier' : undefined;
-    if (b.brut >= 0) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSDE' : 'DSDF', lib: lib + ' positif' + (ir ? ' (case à vérifier)' : ''), v: b.brut, det: detIJ });
-    else d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSDG' : 'DSDH', lib: lib + ' négatif' + (ir ? ' (case à vérifier)' : ''), v: -b.brut, det: detIJ });
+    /* Gérant / associé de société à l'IR : rubriques DSDI/DSDJ (positif) ou DSDK/DSDL (négatif), via le formulaire de
+       personnalisation en ligne (brochure IR 2026 p. 191-192). Entreprise individuelle : DSDE/DSDF ou DSDG/DSDH (p. 190). */
+    const detIR = 'Saisie via le formulaire en ligne : revenu brut social de la société × % de parts + rémunérations et avantages personnels de l\'associé (liasse 2033-B 316/247, 2058-A WB/WD/SU, 2035-B CC) + intéressement / plus-value 151 septies A déduits dans la liasse';
+    const det = [ir ? detIR : null, detIJ].filter(Boolean).join(' — ') || undefined;
+    const cPos = ir ? (dc === 1 ? 'DSDI' : 'DSDJ') : (dc === 1 ? 'DSDE' : 'DSDF');
+    const cNeg = ir ? (dc === 1 ? 'DSDK' : 'DSDL') : (dc === 1 ? 'DSDG' : 'DSDH');
+    if (b.brut >= 0) d42.rows.push({ zone: 'Volet social', code: cPos, lib: lib + ' positif', v: b.brut, det });
+    else d42.rows.push({ zone: 'Volet social', code: cNeg, lib: lib + ' négatif', v: -b.brut, det });
   }
   if (b.ij.prive) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSCZ' : 'DSDZ', lib: 'Revenus de remplacement : IJ versées dans le cadre d\'un contrat Madelin (hors ALD), montant brut', v: b.ij.prive, det: 'Notice 2042-DRI § 6.5 : ajoutés à la base de calcul des cotisations sociales' });
+  /* PAMC : IJ versées par la CPAM déclarées en DSDX/DSDY (rubrique pré-remplie, brochure IR 2026 p. 208) */
+  if (snir && b.ij.fisc) d42.rows.push({ zone: 'Volet social', code: dc === 1 ? 'DSDX' : 'DSDY', lib: 'PAMC : indemnités journalières versées par la CPAM (maladie hors ALD, maternité, paternité, adoption, accueil de l\'enfant), montant brut', v: b.ij.fisc, det: 'Rubrique pré-remplie par la CPAM : à vérifier ; à déclarer si elle ne l\'est pas. Ajoutée à la base des cotisations.' });
+  /* PAMC : rubriques « Recettes et données Assurance maladie » issues du relevé SNIR (brochure IR 2026 p. 203-204) */
+  if (snir && snir.saisi) {
+    const zs = 'Volet social – PAMC (SNIR)', k = (a, z) => dc === 1 ? a : z, pct2 = v => fmt(v, 2);
+    const rowS = (c1, c2, lib, v, o = {}) => d42.rows.push(Object.assign({ zone: zs, code: k(c1, c2), lib, v: v === null ? 0 : v, snir: true }, v === null ? { txt: 'à compléter', det: 'Rubrique obligatoire non renseignée' } : {}, o));
+    rowS('DSCS', 'DSDS', 'Recettes brutes totales tirées des activités non salariées', snir.recTot, { det: snir.recTot === null ? 'Rubrique obligatoire non renseignée' : 'Activité conventionnée + autres activités non salariées' });
+    rowS('DSAV', 'DSBV', 'Recettes tirées d\'actes conventionnés (relevé SNIR)', snir.recConv, snir.recConv === null ? {} : { det: snir.remplacant ? 'Remplaçant : rétrocessions d\'honoraires perçues (rubrique non pré-remplie)' : 'Montant du SNIR, corrigé le cas échéant (rétrocessions, CPTS / MSP, expérimentations…)' });
+    rowS('DSAW', 'DSBW', 'Dépassements d\'honoraires (relevé SNIR)', snir.depass, snir.remplacant ? { det: 'Remplaçant : 0' } : {});
+    rowS('DSAU', 'DSBU', 'Ratio conventionné (recettes conventionnées / recettes totales, entre 0,00 et 1,00)', snir.ratio, snir.ratio === null ? {} : { txt: pct2(snir.ratio), det: snir.ratioSaisi !== null ? 'Ratio saisi' : 'Ratio simplifié calculé : DSAV / DSCS' });
+    if (snir.struct !== null && snir.struct !== 0) rowS('DSAT', 'DSBT', 'Recettes des activités non salariées réalisées dans des structures de soins', snir.struct, { det: 'Prise en charge subordonnée au respect des tarifs opposables et à une activité en cabinet de ville ≥ 15 % de l\'activité libérale' });
+    if (snir.optam) rowS('DSAX', 'DSBX', 'OPTAM : honoraires aux tarifs opposables hors forfaits (relevé complémentaire)', snir.optamHF);
+    if (snir.dentOk) rowS('DSAZ', 'DSBZ', 'Taux dentiste (relevé SNIR)', snir.tauxDent, snir.tauxDent === null ? {} : { txt: pct2(snir.tauxDent), det: snir.remplacant ? 'Remplaçant : 00.00' : 'Taux figurant sur le relevé' });
+  }
   /* IJ CPAM comprises dans le revenu professionnel : pré-remplissage 1AJ/1BJ à retirer */
   if (b.ij.fisc) d42.rows.push({ zone: 'Fiscal – 2042 (contrôle)', code: c1AJ + ' (à retirer)', lib: `IJ CPAM comprises ${isG ? 'dans la rémunération art. 62 (1GB/1HB)' : 'dans le résultat BIC/BNC'} : à retirer du montant pré-rempli (double imposition)`, v: b.ij.pre1AJ, det: `Estimation : IJ précomptées ${fmt(b.ij.precompte)} × (1 − ${pc(b.ij.tx.csgD)}) + IJ non précomptées ${fmt(b.ij.reduit)} — à rapprocher du montant pré-rempli` });
   /* Épargne retraite TNS (art. 154 bis) : part déduite du revenu professionnel, hors fraction des 15 % — ventilation Madelin / PER */
@@ -526,7 +608,7 @@ function computeRaw(d, e) {
     if (b.madRetMad) d42.rows.push(rowQS(r2(m.perDecl * q)));
   } else d42.rows.push(perQS ? rowQS(m.perDecl) : rowOS(m.perDecl));
   if (isG && b.abondPER) d42.rows.push({ zone: 'Fiscal – 2042 (épargne retraite)', code: dc === 1 ? '6QS' : '6QT', lib: 'Abondement de l\'entreprise sur un PERCO / PERECO', v: b.abondPER, det: 'Abondements PERCO / PERECO saisis (diminuent le plafond épargne retraite) — à vérifier sur le relevé du gestionnaire', per: true });
-  return { pro, pre, rv, rvp, rvAuto, RN1, RN2, rN1, rN2, revsN, K, pay, mode, tresorerie, trim, p, pYear, fallback, W, ap, apC, tot, LS, ech, b, U, calc, C, cj, acre, cmp, cmpC, totCalc, totProv, totCalcU, totProvU, totCalcC, totProvC, m, pr, entries, courrierDansEx, cnbfDansEx, d42, calcAccU, calcAccC };
+  return { pro, pre, rv, rvp, rvAuto, RN1, RN2, rN1, rN2, revsN, K, pay, mode, tresorerie, trim, p, pYear, fallback, W, ap, apC, tot, LS, ech, b, U, calc, C, cj, acre, cmp, cmpC, totCalc, totProv, totCalcU, totProvU, totCalcC, totProvC, m, pr, entries, courrierDansEx, cnbfDansEx, d42, calcAccU, calcAccC, snir, convEff };
 }
 
 const HISTO_ROWS = [

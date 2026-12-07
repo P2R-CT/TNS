@@ -29,7 +29,7 @@ function echeancierOf(d, e0) {
   const eN = yearView(d, N) || e0;                    // année civile N (exercice décalé : vue civile)
   const rN = compute(d, eN);
   const act = eN.activite, A = actDef(act), mode = A.mode, isPL = mode === 'pl' || mode === 'cipav';
-  const dv = d.divers || {}, co = eN.caisse || defaultCaisseOpts();
+  const dv = d.divers || {}, co = Object.assign({}, eN.caisse || defaultCaisseOpts(), { convPct: convPctOf(eN, act) });   // part conventionnée effective (saisie, sinon ratio SNIR)
   const cjOn = !!(eN.conjoint && eN.conjoint.actif) && mode === 'ssi';
   const ech = (baseE() && baseE().annee === N ? baseE().ech : e0.ech) || {};
   const trim = ech.periodicite === 'trimestriel';

@@ -87,7 +87,7 @@ async function printRecap() {
 function printClient() {
   const d = curD(), e = curE(); if (!d || !e) return;
   const r = compute(d, e), N = e.annee, dc = r.d42.dc;
-  const lignes = r.d42.rows.filter(x => rnd(x.v) !== 0);
+  const lignes = r.d42.rows.filter(x => rnd(x.v) !== 0 || x.txt !== undefined || x.snir);   // rubriques SNIR (PAMC) : obligatoires, même nulles
   const rem = remRows(e, r).filter(x => Math.abs(x.v) >= 0.005);
   const srcRem = `Rémunération ${vueShort(e)}`;
   const html = `${printHeadHtml(d, e, 'Déclaration des revenus')}
@@ -96,7 +96,7 @@ function printClient() {
     <p>${esc(d.titre ? d.titre + ' ' : '')}${esc(d.prenom)} ${esc(d.nom)} · ${esc(STATUTS[e.statut] || '')} · déclarant ${dc} · ${e._civ ? 'année civile' : 'exercice'} du ${frDate(e.debutExercice)} au ${frDate(e.finExercice)} · édité le ${new Date().toLocaleDateString('fr-FR')}</p>
     <h2>1. Montants à reporter sur la déclaration des revenus ${N}</h2>
     ${lignes.length ? `<table><tr><th>Zone</th><th>Case</th><th>Libellé</th><th class="n">Montant (€)</th></tr>
-      ${lignes.map(x => `<tr><td>${esc(x.zone)}</td><td><b>${esc(x.code)}</b></td><td>${esc(x.lib)}</td><td class="n"><b>${fmt0(rnd(x.v))}</b></td></tr>`).join('')}</table>` : '<p>Aucun montant à déclarer.</p>'}
+      ${lignes.map(x => `<tr><td>${esc(x.zone)}</td><td><b>${esc(x.code)}</b></td><td>${esc(x.lib)}</td><td class="n"><b>${x.txt !== undefined ? esc(x.txt) : fmt0(rnd(x.v))}</b></td></tr>`).join('')}</table>` : '<p>Aucun montant à déclarer.</p>'}
     <p class="note">Montants arrondis à l'euro. Les versements retraite déduits du revenu professionnel ne doivent pas être déclarés une seconde fois en case 6NS / 6NT.</p>
     <h2>2. Détail de la rémunération à déclarer — ${esc(srcRem)}</h2>
     <table><tr><th>Élément</th><th class="n">Montant (€)</th><th>Commentaire</th></tr>
