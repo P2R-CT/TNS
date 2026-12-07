@@ -4,10 +4,10 @@
 /* ---------- Revenus ---------- */
 /* Notice de traitement des revenus de remplacement (reprise de la notice COT'TNS) */
 const IJ_NOTICE = [
-  ['Revenu imposable et non précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM) <b>et</b> revenu de remplacement avec CSG à taux réduit', 'Soustrait de la base CSG-CRDS à taux plein ; CSG-CRDS au taux réduit des revenus de remplacement à la régularisation.'],
+  ['Revenu imposable et non précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM) <b>et</b> revenu de remplacement avec CSG à taux réduit', 'Soustrait de la base CSG-CRDS à taux plein ; CSG-CRDS au taux des revenus de remplacement ajoutée par l\'outil (recouvrement par l\'Urssaf non confirmé par les textes : à vérifier sur l\'appel).'],
   ['Revenu imposable et précompté de la CSG/CRDS', 'Revenu de remplacement fiscalisé (CPAM)', 'Soustrait de la base CSG-CRDS à taux plein au moment de la régularisation ; réintégré (après abattement) dans la base sociale.'],
   ['Revenu imposable et précompté de la CSG/CRDS et non transmis à l\'Urssaf (contrat de prévoyance Madelin)', 'Revenu de remplacement organisme privé (avec CSG/CRDS précomptée)', 'Déduit de la base CSG-CRDS pour ne pas payer deux fois la CSG-CRDS au niveau déclaratif ; réintégré dans la base sociale ; déclaré en DSCZ/DSDZ.'],
-  ['Revenu non imposable et non précompté de la CSG/CRDS', 'IJ ALD', 'Soustrait du revenu fiscal et de la base sociale ; assujetti au taux réduit de CSG à la régularisation.']
+  ['Revenu non imposable, précompté de la CSG/CRDS par la CPAM (6,7 %)', 'IJ ALD', 'Soustrait du revenu fiscal, de la base CSG-CRDS et de la base sociale (art. L131-6 I CSS) ; aucune CSG-CRDS recalculée à la régularisation.']
 ];
 function ijNoticeHtml() {
   return `<details class="ijNotice"><summary>ⓘ Notice : traitement des revenus de remplacement</summary>
@@ -125,11 +125,11 @@ function basesRows(b, p) {
   add(`Abattement ${pc(p.abatt.taux, 0)} (min. ${fmt0(b.abattMin)} ; max. ${fmt0(b.abattMax)})`, -b.abatt);
   add('BASE CSG / CRDS (taux plein)', b.baseCSG, { cls: 'tot' });
   add(`Déduction des chèques vacances dans la limite de ${pc(p.chqvac.pctSmicMens, 0)} du SMIC mensuel`, -b.chqExo);
-  add('Déduction abondements et intéressement*', -b.dedAbond);
+  add('Déduction intéressement, participation et abondements (montant total, après abattement)', -b.dedAbond);
   add('Réintégration revenu de remplacement fiscalisé*', b.reintFisc);
   add('Réintégration IJ organisme privé*', b.reintPrive);
   add('BASE SOCIALE (R)', b.R, { cls: 'tot' });
-  if (b.baseCSGred) add(`Base CSG-CRDS au taux réduit (${pc(ij.tx.tot)}) : revenus non précomptés + ALD*`, b.baseCSGred, { cls: 'sub' });
+  if (b.baseCSGred) add(`Base CSG-CRDS au taux des revenus de remplacement (${pc(ij.tx.tot)}) : revenus déclarés non précomptés* — à vérifier`, b.baseCSGred, { cls: 'sub' });
   return L;
 }
 function basesCard(e, r) {
@@ -140,7 +140,7 @@ function basesCard(e, r) {
   }).join('');
   return `<div class="card"><h2>Calcul des bases ${e.annee} ${milBadge(r.pYear)}</h2>
     <div class="scroll"><table><tr><th>Désignation</th><th class="n">Base CSG/CRDS – sociale</th><th>Commentaire</th></tr>${rows}</table></div>
-    <p class="note">* Montants après abattement de ${pc(p.abatt.taux, 0)} (× ${fmt(1 - p.abatt.taux, 2)}). Base sociale / PASS ${r.pYear} : ${fmt(b.R / P * 100, 1)} %. Notice 2042-DRI : cotisations = revenu brut social − intéressement / participation + revenus de remplacement ; CSG-CRDS = revenu brut social (revenus de remplacement exclus, déjà précomptés).</p>
+    <p class="note">* Montants après abattement de ${pc(p.abatt.taux, 0)} (× ${fmt(1 - p.abatt.taux, 2)}). Base sociale / PASS ${r.pYear} : ${fmt(b.R / P * 100, 1)} %. Base CSG-CRDS = revenu brut social − abattement (art. L136-3 III CSS, abattement unique borné). Base des cotisations = base CSG-CRDS − intéressement, participation et abondements pour leur montant total (art. L131-6 I ; guide Urssaf : déduits « après abattement ») − chèques vacances exonérés + revenus de remplacement hors ALD abattus de 26 % (Urssaf). Revenus de remplacement exclus de la base CSG-CRDS (déjà précomptés).</p>
   </div>`;
 }
 /* Calcul du revenu fiscal (1GB) et des cotisations — gérant art. 62 */

@@ -55,7 +55,7 @@ function tabUrssaf(d, e, r) {
     : A.mode === 'cipav' ? '<div class="alert info">CIPAV : l\'Urssaf calcule et recouvre l\'ensemble des cotisations, y compris la retraite de base CNAVPL, la retraite complémentaire et l\'invalidité-décès Cipav.</div>'
     : A.mode === 'msa' ? '<div class="alert info">MSA : la caisse de MSA appelle l\'ensemble des cotisations (AMEXA, IJ, invalidité, retraites, PFA, ATEXA, VIVEA, CSG-CRDS).</div>' : '';
   const pamc = A.pamc ? `<h3>Praticien conventionné (PAMC)</h3><div class="grid">
-      ${fld('Part des revenus tirés de l\'activité conventionnée (%)', inpC('e.caisse.convPct', e.caisse.convPct, 100), `Le reste du revenu (dépassements, non conventionné) supporte ${pc(r.p.pl.pamcSupp)} de maladie supplémentaire.`)}
+      ${fld('Part des revenus tirés de l\'activité conventionnée (%)', inpC('e.caisse.convPct', e.caisse.convPct, convAuto(r)), `Vide : ratio conventionné du relevé SNIR (onglet 2042)${r.snir && r.snir.ratio !== null ? ` = ${fmt(r.snir.ratio * 100, 2)} %` : ', à défaut 100 %'}. Le reste du revenu (dépassements, non conventionné) supporte ${pc(r.p.pl.pamcSupp)} de maladie supplémentaire.`)}
       ${fld(`Participation de l'Assurance maladie ${N} (€, montant du courrier)`, inp('e.caisse.pamcPart', e.caisse.pamcPart), 'Non recalculée par l\'outil (formules de prise en charge non publiées en clair).')}
     </div>` : '';
   const msa = A.mode === 'msa' ? `<h3>Paramètres MSA</h3><div class="grid">

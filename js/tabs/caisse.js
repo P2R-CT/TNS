@@ -30,7 +30,7 @@ function tabCaisse(d, e, r) {
     if (refs.has('N-1')) f.push(fld(`Revenu ${N - 1} de référence (€)`, inpC('e.caisse.revRef.N-1', (co.revRef || {})['N-1'], r.rN1 ? r2(r.rN1.R) : undefined, 'num', r.rN1 ? '' : 'placeholder="inconnu"'), r.rN1 ? `Repris : ${esc(r.rN1.src)} (assiette sociale).` : 'Aucun exercice ni historique : à saisir.'));
     if (refs.has('N-2')) f.push(fld(`Revenu ${N - 2} de référence (€)`, inpC('e.caisse.revRef.N-2', (co.revRef || {})['N-2'], r.rN2 ? r2(r.rN2.R) : undefined, 'num', r.rN2 ? '' : 'placeholder="inconnu"'), r.rN2 ? `Repris : ${esc(r.rN2.src)} (assiette sociale).` : 'Aucun exercice ni historique : à saisir.'));
     if (comps.some(c => c.conv) && !A.pamc) f.push(fld('Part des revenus conventionnés (%)', inpC('e.caisse.convPct', co.convPct, 100)));
-    if (comps.some(c => c.conv) && A.pamc) f.push(fld('Part des revenus conventionnés (%)', inpC('e.caisse.convPct', co.convPct, 100), 'Commune avec l\'onglet Appel URSSAF.'));
+    if (comps.some(c => c.conv) && A.pamc) f.push(fld('Part des revenus conventionnés (%)', inpC('e.caisse.convPct', co.convPct, convAuto(r)), 'Commune avec l\'onglet Appel URSSAF. Vide : ratio du relevé SNIR (onglet 2042), à défaut 100 %.'));
     comps.forEach(c => {
       if (c.secteur) f.push(fld('Secteur conventionnel', sel('e.caisse.secteur', co.secteur || 's1', { s1: 'Secteur 1', s2: 'Secteur 2 / non conventionné' })));
       if (c.t === 'classes') {

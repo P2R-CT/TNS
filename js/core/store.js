@@ -31,7 +31,9 @@ function emptyExo(annee, d) {
     acre: prev ? clone(prev.acre) : { actif: false, mois: 12, base: 'abattue' },
     conjoint: prev ? clone(prev.conjoint) : { actif: false, option: 'tiers_pass' },
     cnbf: prev ? Object.assign(clone(prev.cnbf), { anciennete: Math.min(6, n(prev.cnbf.anciennete) + 1), droitsVerses: 0 }) : { anciennete: 6, age65: false, retraiteActif: false, anneeInscription: 2015, droitsVerses: 0, classe: 'C1' },
-    caisse: prev && prev.caisse ? Object.assign(clone(prev.caisse), { revRef: {}, pamcPart: '', produits: '', commissions: '' }) : defaultCaisseOpts(),
+    /* Relevé SNIR propre à chaque année (seule l'adhésion OPTAM est reprise) ; praticien conventionné : part conventionnée
+       remise en calcul automatique (ratio du relevé SNIR de l'année) */
+    caisse: prev && prev.caisse ? Object.assign(clone(prev.caisse), { revRef: {}, pamcPart: '', produits: '', commissions: '', snir: (prev.caisse.snir && prev.caisse.snir.optam) ? { optam: true } : {} }, actDef(prev.activite).pamc ? { convPct: '' } : {}) : defaultCaisseOpts(),
     msa: prev && prev.msa ? { atexa: prev.msa.atexa, assiette: '' } : { atexa: 'A', assiette: '' },
     ech: { jour: 5, rows: Array.from({ length: 12 }, () => ({ appele: '', verse: '', obs: '' })), majMois: 0, integrer: true },
     cloture: { tresoActif: false, paiements: {}, repriseManuelleCca: '', repriseManuelleProv: '', declarant: 1 },
@@ -42,7 +44,8 @@ function emptyExo(annee, d) {
   if (e.acre.mois === 0) e.acre.actif = false;
   return e;
 }
-function defaultCaisseOpts() { return { secteur: 's1', convPct: 100, pamcPart: '', allegement: false, classe: {}, choix: {}, revRef: {}, produits: '', commissions: '' }; }
+/* convPct vide = calcul automatique : ratio DSAU du relevé SNIR (praticien conventionné), sinon 100 % */
+function defaultCaisseOpts() { return { secteur: 's1', convPct: '', pamcPart: '', allegement: false, classe: {}, choix: {}, revRef: {}, produits: '', commissions: '', snir: {} }; }
 function shiftYear(s, k) { const x = parseD(s); if (!x) return ''; let d = x.d; const y = x.y + k; if (x.m === 2 && d === 29) d = 28; return `${y}-${String(x.m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; }
 
 function newDossier(prenom, nom, statut = 'gerant_is', activite = 'organic', annee = 2026) {
@@ -77,7 +80,8 @@ function migrateDossier(d) {
     if (OLD_ACT[e.activite]) e.activite = OLD_ACT[e.activite];
     if (!e.regime) e.regime = defaultRegime(e.activite, e.statut);
     if (!e.caisse) e.caisse = defaultCaisseOpts();
-    ['classe', 'choix', 'revRef'].forEach(k => { if (!e.caisse[k]) e.caisse[k] = {}; });
+    ['classe', 'choix', 'revRef', 'snir'].forEach(k => { if (!e.caisse[k]) e.caisse[k] = {}; });
+    if (e.caisse.convPct === 100) e.caisse.convPct = '';   // ancienne valeur par défaut → calcul automatique (même résultat sans relevé SNIR)
     if (!e.msa) e.msa = { atexa: 'A', assiette: '' };
     if (!e.remCom) e.remCom = {}; if (!e.eiRevCom) e.eiRevCom = {}; if (!e.ijss) e.ijss = {}; if (!e.ijssCom) e.ijssCom = {};
     if (e.ir && e.ir.perType && !e.perType) e.perType = e.ir.perType; delete e.ir;
